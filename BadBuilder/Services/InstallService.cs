@@ -1,3 +1,4 @@
+using Spectre.Console;
 using BadBuilder.Configuration;
 
 namespace BadBuilder.Services;
@@ -8,35 +9,75 @@ internal static class InstallService
         IReadOnlyList<(ArtifactDefinition Artifact, string StagingPath)> artifacts,
         IReadOnlyList<InstallOperation> extraOperations,
         string targetRoot,
+        ProgressTask? progress,
         CancellationToken cancellationToken)
     {
+        progress?.MaxValue = Math.Max(1, MeasureCopiedBytes(artifacts));
+
         foreach (var (artifact, stagingPath) in artifacts)
         {
             if (artifact.Operations is null) continue;
 
+            progress?.Description = $"Copying {Markup.Escape(artifact.DisplayName)}";
+
             foreach (var operation in artifact.Operations)
-                await ExecuteOperationAsync(operation, stagingPath, targetRoot, cancellationToken);
+                await ExecuteOperationAsync(operation, stagingPath, targetRoot, progress, cancellationToken);
         }
 
         foreach (var operation in extraOperations)
-            await ExecuteOperationAsync(operation, string.Empty, targetRoot, cancellationToken);
+            await ExecuteOperationAsync(operation, string.Empty, targetRoot, progress, cancellationToken);
+
+        progress?.Description = "Files copied";
+        progress?.Value       = progress.MaxValue;
     }
 
-    private static async Task ExecuteOperationAsync(InstallOperation operation, string stagingPath, string targetRoot, CancellationToken cancellationToken)
+    // Total size of what the copy operations will write, so the bar moves with the bytes and not with the file count.
+    private static long MeasureCopiedBytes(IReadOnlyList<(ArtifactDefinition Artifact, string StagingPath)> artifacts)
+    {
+        long total = 0;
+
+        foreach (var (artifact, stagingPath) in artifacts)
+        {
+            foreach (var operation in artifact.Operations ?? [])
+            {
+                try
+                {
+                    string source = operation.Kind switch
+                    {
+                        InstallOperationKind.CopyDirectory or InstallOperationKind.CopyFile => ResolveSource(stagingPath, operation),
+                        _ => string.Empty,
+                    };
+
+                    if (Directory.Exists(source))
+                        total += Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories).Sum(file => new FileInfo(file).Length);
+                    else if (File.Exists(source))
+                        total += new FileInfo(source).Length;
+                }
+                catch (InvalidOperationException)
+                {
+                    // The operation itself reports the error with full context when it runs.
+                }
+            }
+        }
+
+        return total;
+    }
+
+    private static async Task ExecuteOperationAsync(InstallOperation operation, string stagingPath, string targetRoot, ProgressTask? progress, CancellationToken cancellationToken)
     {
         string destination = ResolveInside(targetRoot, operation.DestinationPath);
 
         switch (operation.Kind)
         {
             case InstallOperationKind.CopyDirectory:
-                await CopyDirectoryAsync(ResolveSource(stagingPath, operation), destination, cancellationToken);
+                await CopyDirectoryAsync(ResolveSource(stagingPath, operation), destination, progress, cancellationToken);
                 break;
             case InstallOperationKind.CopyFile:
                 {
                     string source = ResolveSource(stagingPath, operation);
                     FileServices.EnsureFile(source);
                     Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                    File.Copy(source, destination, overwrite: true);
+                    await FileServices.CopyFileAsync(source, destination, progress, cancellationToken);
                     break;
                 }
             case InstallOperationKind.WriteFile:
@@ -57,7 +98,7 @@ internal static class InstallService
         }
     }
 
-    private static async Task CopyDirectoryAsync(string source, string destination, CancellationToken cancellationToken)
+    private static async Task CopyDirectoryAsync(string source, string destination, ProgressTask? progress, CancellationToken cancellationToken)
     {
         if (!Directory.Exists(source))
             throw new DirectoryNotFoundException($"Staged directory not found: {source}");
@@ -68,10 +109,8 @@ internal static class InstallService
             cancellationToken.ThrowIfCancellationRequested();
             string destinationFile = ResolveInside(destination, Path.GetRelativePath(source, file));
             Directory.CreateDirectory(Path.GetDirectoryName(destinationFile)!);
-            File.Copy(file, destinationFile, overwrite: true);
+            await FileServices.CopyFileAsync(file, destinationFile, progress, cancellationToken);
         }
-
-        await Task.CompletedTask;
     }
 
 

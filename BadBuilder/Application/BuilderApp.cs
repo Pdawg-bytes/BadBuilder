@@ -100,14 +100,20 @@ internal static partial class BuilderApp
             Controls.WriteInfo("Extracting files.");
             Directory.CreateDirectory(stagingRoot);
 
-            var staged = await Task.WhenAll(download.Artifacts.Select(async item =>
-                (item.Artifact, StagingPath: await ArchiveService.ExtractAsync(item.ArchivePath, Path.Combine(stagingRoot, item.Artifact.ID), cancellationToken))));
+            // One bar per archive: extractions run in parallel.
+            var staged = new (ArtifactDefinition Artifact, string StagingPath)[download.Artifacts.Count];
+
+            await Controls.RunProgressAsync(
+                [..download.Artifacts.Select((item, index) => new ProgressOperation(
+                    item.Artifact.DisplayName,
+                    async (progress, token) => staged[index] = (item.Artifact, await ArchiveService.ExtractAsync(item.ArchivePath, Path.Combine(stagingRoot, item.Artifact.ID), progress, token))))],
+                cancellationToken);
 
             Controls.WriteSuccess("Files extracted.");
             Controls.PadLine();
 
-            Controls.WriteInfo("Formatting drive.");
-            Config.MountPoint = DiskService.FormatFAT32(Config.TargetDisk);
+            DiskInfo targetDisk = Config.TargetDisk;
+            Config.MountPoint = Controls.RunWithSpinner("Formatting drive...", () => DiskService.FormatFAT32(targetDisk));
             Controls.WriteSuccess("Drive formatted.");
             Controls.PadLine();
 
@@ -121,7 +127,13 @@ internal static partial class BuilderApp
                 new(InstallOperationKind.WriteFile, "info.txt", Contents: "This drive was created with BadBuilder by Pdawg.\nFind more info here: https://github.com/Pdawg-bytes/BadBuilder" + $"\n\n{configText}")
             ];
 
-            await InstallService.ExecuteAsync(staged, extraOperations, Config.MountPoint, cancellationToken);
+            string mountPoint = Config.MountPoint;
+
+            await Controls.RunProgressAsync(
+                [new ProgressOperation("Copying files", (progress, token) => InstallService.ExecuteAsync(staged, extraOperations, mountPoint, progress, token))],
+                cancellationToken);
+
+            Controls.PadLine();
 
             if (Config.LaunchHomebrew is not null)
             {
@@ -156,7 +168,7 @@ internal static partial class BuilderApp
             // The files are already written: an eject failure only means the user has to eject the drive themselves.
             try
             {
-                DiskService.Release(Config.TargetDisk, Config.MountPoint);
+                Controls.RunWithSpinner("Ejecting drive...", () => { DiskService.Release(targetDisk, mountPoint); return true; });
             }
             catch (IOException ex)
             {

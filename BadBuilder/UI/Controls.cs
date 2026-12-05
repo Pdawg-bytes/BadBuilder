@@ -95,6 +95,12 @@ internal static class Controls
         Console.ReadLine();
     }
 
+    // Animated spinner for steps that report no progress of their own (formatting, ejecting).
+    internal static T RunWithSpinner<T>(string message, Func<T> action) => AnsiConsole.Status()
+        .Spinner(Spinner.Known.Dots)
+        .SpinnerStyle(AppTheme.OrangeStyle)
+        .Start($"[{ToMarkupColor(AppTheme.PeachStyle.Foreground)}]{Escape(message)}[/]", _ => action());
+
     internal static Task RunProgressAsync(IReadOnlyList<ProgressOperation> operations, CancellationToken cancellationToken)
     {
         return AnsiConsole.Progress()
