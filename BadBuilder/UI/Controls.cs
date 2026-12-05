@@ -67,32 +67,6 @@ internal static class Controls
             .AddChoices(options)
     ).Value;
 
-    internal static IReadOnlyList<T> PromptMultiSelection<T>(string title, IReadOnlyList<MenuOption<T>> options, IReadOnlyCollection<T> selectedValues, string? details = null)
-    {
-        var prompt = new MultiSelectionPrompt<MenuOption<T>>()
-            .Title($"[{ToMarkupColor(AppTheme.OrangeStyle.Foreground)}]{Escape(title)}[/]" +
-                   $"{(!string.IsNullOrWhiteSpace(details) ? $"\n[gray]{details}[/]" : "")}")
-            .PageSize(10)
-            .NotRequired()
-            .HighlightStyle(AppTheme.GreenStyle)
-            .InstructionsText("[gray](Use [white]<space>[/] to toggle, [white]<enter>[/] to confirm)[/]")
-            .UseConverter(option =>
-            {
-                string label = Escape(option.Label);
-
-                if (string.IsNullOrWhiteSpace(option.Description))
-                    return label;
-
-                return $"{label} [gray]- {Escape(option.Description)}[/]";
-            })
-            .AddChoices(options);
-
-        foreach (var option in options.Where(option => selectedValues.Contains(option.Value)))
-            prompt.Select(option);
-
-        return [..AnsiConsole.Prompt(prompt).Select(option => option.Value)];
-    }
-
     internal static bool Confirm(string title, bool defaultValue = true, bool warning = false) => AnsiConsole.Prompt(
         new TextPrompt<bool>($"{(warning ? $"[{ToMarkupColor(AppTheme.OrangeStyle.Foreground)} bold]WARNING:[/] {title}" : title)}")
             .AddChoice(true)
@@ -120,6 +94,12 @@ internal static class Controls
         AnsiConsole.Markup($"[gray]{Escape(message)}[/]");
         Console.ReadLine();
     }
+
+    // Animated spinner for steps that report no progress of their own (formatting, ejecting).
+    internal static T RunWithSpinner<T>(string message, Func<T> action) => AnsiConsole.Status()
+        .Spinner(Spinner.Known.Dots)
+        .SpinnerStyle(AppTheme.OrangeStyle)
+        .Start($"[{ToMarkupColor(AppTheme.PeachStyle.Foreground)}]{Escape(message)}[/]", _ => action());
 
     internal static Task RunProgressAsync(IReadOnlyList<ProgressOperation> operations, CancellationToken cancellationToken)
     {

@@ -2,13 +2,14 @@
 BadBuilder is a tool for creating BadUpdate/ABadAvatar USB drives for the Xbox 360. It automates the process of formatting the USB drive, downloading required files, extracting them, adding homebrew, and downloading dashboard updates if needed.
 
 ## Features
-### USB Formatting (Windows Only)
-- Uses a custom FAT32 formatter that supports large USB drives (≥32GB).
+### USB Formatting (Windows, macOS and Linux)
+- On Windows, uses a custom FAT32 formatter that supports large USB drives (≥32GB).
+- On macOS, uses `diskutil` (MBR + FAT32).
+- On Linux, uses `sfdisk` and `mkfs.fat` (MBR + FAT32). It needs util-linux and dosfstools.
+- Only USB or removable drives are listed, never the disk the system runs from.
+- Files are downloaded and extracted before the drive is formatted, so a failed download leaves your drive untouched.
 - Ensures compatibility with the Xbox 360.
 - Much more stable than the formatter in BadBuilder v1.
-
-> [!NOTE]  
-> Currently, the formatting feature is **Windows-only**. If you compile BadBuilder for another OS, it'll prompt you to manually format your target disk.
 
 ### Automatic File Downloading
 - Detects and downloads the latest required files automatically.
@@ -29,7 +30,7 @@ BadBuilder is a tool for creating BadUpdate/ABadAvatar USB drives for the Xbox 3
 - Copies all necessary files.
 
 ## How to Use
-1. **Launch the executable as Administrator/sudo**. It will open inside of a Terminal window. If the process is not elevated, BadBuilder will refuse to launch.
+1. **Launch the executable as Administrator/sudo** (on macOS, run it as your normal user). It will open inside of a Terminal window. On Windows and Linux, if the process is not elevated, BadBuilder will refuse to launch.
 2. **Navigate the menus**. BadBuilder now uses a configuration system rather than being a fixed series of prompts. You may navigate the menus in any order.
 - 2.a. **Target drive:** This menu is where you select the target drive that BadBuilder will format and write files to.
 - 2.b. **Exploit:** Choose between BadUpdate and ABadAvatar depending on your preferences.
@@ -40,7 +41,7 @@ BadBuilder is a tool for creating BadUpdate/ABadAvatar USB drives for the Xbox 3
 > [!CAUTION]
 > Formatting a disk means that all data will be lost. Make sure you have selected the right drive before confirming the format. I am not responsible for any data loss.
 
-3. **Begin install**. When you're satisfied with your configuration, you can navigate to the Install menu option, accept the format prompt, and BadBuilder will prepare your USB drive.
+3. **Begin install**. When you're satisfied with your configuration, you can navigate to the Install menu option, accept the format prompt, and BadBuilder will prepare your USB drive. On macOS and Linux, the drive is ejected at the end and can be unplugged right away.
 
 ### Offline and Local Archives
 - BadBuilder uses the download cache when a release cannot be reached.

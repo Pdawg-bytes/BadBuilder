@@ -106,7 +106,7 @@ internal static class ArtifactCatalog
                 [ new InstallOperation(InstallOperationKind.CopyDirectory, "Apps/Simple 360 NAND Flasher", "Simple 360 NAND Flasher") ],
                 ArtifactPriority.Homebrew
             ),
-            EntryPointRelativePath: "Simple 360 NAND Flasher/Default.xex"
+            EntryPointRelativePath: "Default.xex"
         ),
     ];
 

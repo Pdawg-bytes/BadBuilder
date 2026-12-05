@@ -2,7 +2,6 @@ using BadBuilder.UI;
 using BadBuilder.Services;
 using BadBuilder.Configuration;
 using BadBuilder.Services.Disks;
-using System.Runtime.InteropServices;
 
 namespace BadBuilder.Application;
 
@@ -78,28 +77,13 @@ internal static partial class BuilderApp
                     throw new InvalidOperationException("The selected default homebrew has no valid entry point.");
             }
 
-            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                Controls.WriteWarning("Drive formatting is currently only supported on Windows. Please format the drive manually to FAT32 before proceeding.");
-                Controls.Pause("Press enter after you have formatted the drive.");
-            }
-            else
-            {
-                bool format = Controls.Confirm($"Are you sure you would like to format [bold]{Config.TargetDisk.Name}[/]? All data on this drive will be lost.", false, warning: true);
-                Controls.PadLine();
+            bool format = Controls.Confirm($"Are you sure you would like to format [bold]{Config.TargetDisk.Name}[/]? All data on this drive will be lost.", false, warning: true);
+            Controls.PadLine();
 
-                if (format)
-                {
-                    Controls.WriteInfo("Formatting drive.");
-                    Config.MountPoint = DiskService.FormatFAT32(Config.TargetDisk);
-                    Controls.WriteSuccess("Drive formatted.");
-                }
-                else
-                    return;
-            }
+            if (!format)
+                return;
 
-            if (Config.MountPoint is null) throw new Exception("Format did not remount the drive, installation cannot continue.");
-
+            // Everything is downloaded and extracted before the drive is touched, so a network or archive failure never leaves it erased.
             var artifacts       = ArtifactCatalog.GetSelectedArtifacts(Config);
             string workRoot     = Path.Combine(AppContext.BaseDirectory, "Work");
             string downloadRoot = Path.Combine(workRoot, "Downloads");
@@ -116,11 +100,23 @@ internal static partial class BuilderApp
             Controls.WriteInfo("Extracting files.");
             Directory.CreateDirectory(stagingRoot);
 
-            var staged = await Task.WhenAll(download.Artifacts.Select(async item =>
-                (item.Artifact, StagingPath: await ArchiveService.ExtractAsync(item.ArchivePath, stagingRoot, cancellationToken))));
+            // One bar per archive: extractions run in parallel.
+            var staged = new (ArtifactDefinition Artifact, string StagingPath)[download.Artifacts.Count];
+
+            await Controls.RunProgressAsync(
+                [..download.Artifacts.Select((item, index) => new ProgressOperation(
+                    item.Artifact.DisplayName,
+                    async (progress, token) => staged[index] = (item.Artifact, await ArchiveService.ExtractAsync(item.ArchivePath, Path.Combine(stagingRoot, item.Artifact.ID), progress, token))))],
+                cancellationToken);
 
             Controls.WriteSuccess("Files extracted.");
             Controls.PadLine();
+
+            DiskInfo targetDisk = Config.TargetDisk;
+            Config.MountPoint = Controls.RunWithSpinner("Formatting drive...", () => DiskService.FormatFAT32(targetDisk));
+            Controls.WriteSuccess("Drive formatted.");
+            Controls.PadLine();
+
             Controls.WriteInfo("Copying files.");
 
             string configText = $"Configuration:\n{Config}";
@@ -131,7 +127,13 @@ internal static partial class BuilderApp
                 new(InstallOperationKind.WriteFile, "info.txt", Contents: "This drive was created with BadBuilder by Pdawg.\nFind more info here: https://github.com/Pdawg-bytes/BadBuilder" + $"\n\n{configText}")
             ];
 
-            await InstallService.ExecuteAsync(staged, extraOperations, Config.MountPoint, cancellationToken);
+            string mountPoint = Config.MountPoint;
+
+            await Controls.RunProgressAsync(
+                [new ProgressOperation("Copying files", (progress, token) => InstallService.ExecuteAsync(staged, extraOperations, mountPoint, progress, token))],
+                cancellationToken);
+
+            Controls.PadLine();
 
             if (Config.LaunchHomebrew is not null)
             {
@@ -139,8 +141,10 @@ internal static partial class BuilderApp
 
                 if (File.Exists(iniPath))
                 {
+                    // The console expects backslashes, whatever separator the archive used.
                     List<string> lines    = [..File.ReadAllLines(iniPath)];
-                    string newDefaultPath = $"Usb:\\Apps\\{Config.LaunchHomebrew.Artifact.DisplayName}\\{Config.LaunchHomebrew.EntryPointRelativePath}";
+                    string entryPoint     = Config.LaunchHomebrew.EntryPointRelativePath!.Replace('/', '\\');
+                    string newDefaultPath = $"Usb:\\Apps\\{Config.LaunchHomebrew.Artifact.DisplayName}\\{entryPoint}";
 
                     for (int i = 0; i < lines.Count; i++)
                     {
@@ -151,13 +155,24 @@ internal static partial class BuilderApp
                         }
                     }
 
-                    File.WriteAllLines(iniPath, lines);
+                    // Keep Windows line endings on every host, as Dashlaunch's own launch.ini uses them.
+                    File.WriteAllText(iniPath, string.Join("\r\n", lines) + "\r\n");
                 }
                 else
                 {
                     Controls.WriteWarning("launch.ini file not found at the specified mount point. Dashlaunch will not automatically launch your selected homebrew.");
                     Controls.Pause();
                 }
+            }
+
+            // The files are already written: an eject failure only means the user has to eject the drive themselves.
+            try
+            {
+                Controls.RunWithSpinner("Ejecting drive...", () => { DiskService.Release(targetDisk, mountPoint); return true; });
+            }
+            catch (IOException ex)
+            {
+                Controls.WriteWarning($"The drive could not be ejected automatically, eject it before unplugging it: {Spectre.Console.Markup.Escape(ex.Message)}");
             }
 
             Controls.WriteSuccess("Your USB drive is ready for use.");
@@ -167,7 +182,8 @@ internal static partial class BuilderApp
         }
         catch (Exception ex)
         {
-            Controls.WriteError($"Install failed: {ex.Message}");
+            // Tool output (diskutil, sfdisk...) can contain [brackets], which Spectre would read as markup.
+            Controls.WriteError($"Install failed: {Spectre.Console.Markup.Escape(ex.Message)}");
             Controls.Pause();
         }
     }

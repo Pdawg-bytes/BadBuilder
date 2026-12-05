@@ -1,4 +1,8 @@
-﻿using System.Management;
+﻿using DiscUtils.Raw;
+using DiscUtils.Fat;
+using DiscUtils.Streams;
+using System.Management;
+using DiscUtils.Partitions;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
@@ -7,6 +11,22 @@ namespace BadBuilder.Services.Disks;
 
 internal static partial class DiskService
 {
+    [SupportedOSPlatform("windows")]
+    private static string FormatFAT32Windows(DiskInfo disk)
+    {
+        using (RawDiskStream stream = OpenRawDiskForWrite(disk))
+        using (Disk virtualDisk     = new(stream, Ownership.None))
+        {
+            BiosPartitionTable.Initialize(virtualDisk, WellKnownPartitionType.WindowsFat);
+
+            using FatFileSystem fs = FatFileSystem.FormatPartition(virtualDisk, 0, "BADUPDATE  ");
+            stream.Flush();
+        }
+
+        // The raw handle and the volume locks are released first: while they are held, Windows cannot mount the new volume.
+        return ReassignWindows(disk);
+    }
+
     [SupportedOSPlatform("windows")]
     private static List<DiskInfo> EnumerateDisksWindows()
     {
@@ -27,6 +47,10 @@ internal static partial class DiskService
                 interfaceType.Equals("USB", StringComparison.OrdinalIgnoreCase) ||
                 mediaType.Contains("Removable", StringComparison.OrdinalIgnoreCase);
 
+            // Internal disks and the disk holding Windows are never offered, so they cannot be erased by mistake.
+            if (!removable || IsSystemDiskWindows(index))
+                continue;
+
             disks.Add(
                 new DiskInfo(
                     ID: index.ToString(),
@@ -39,6 +63,14 @@ internal static partial class DiskService
         }
 
         return disks;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static bool IsSystemDiskWindows(int diskIndex)
+    {
+        string systemDrive = Path.GetPathRoot(Environment.SystemDirectory)?.TrimEnd('\\') ?? "C:";
+
+        return EnumerateDriveLetters(diskIndex).Any(letter => string.Equals(letter, systemDrive, StringComparison.OrdinalIgnoreCase));
     }
 
     [SupportedOSPlatform("windows")]
@@ -92,10 +124,17 @@ internal static partial class DiskService
                 DeviceIoControl(handle, IOCTL_DISK_UPDATE_PROPERTIES, IntPtr.Zero, 0, IntPtr.Zero, 0, out _, IntPtr.Zero);
         }
 
-        string driveLetter = EnumerateDriveLetters(diskIndex).FirstOrDefault()
-            ?? throw new IOException($"Formatted PhysicalDrive{diskIndex} but no drive letter was assigned.");
+        // Windows mounts the new volume asynchronously: give it a few seconds to assign a letter.
+        for (int attempt = 0; attempt < 20; attempt++)
+        {
+            string? driveLetter = EnumerateDriveLetters(diskIndex).FirstOrDefault();
+            if (driveLetter is not null)
+                return driveLetter + @"\";
 
-        return driveLetter + @"\";
+            Thread.Sleep(500);
+        }
+
+        throw new IOException($"Formatted PhysicalDrive{diskIndex} but no drive letter was assigned.");
     }
 
 
@@ -104,11 +143,19 @@ internal static partial class DiskService
     {
         List<VolumeLock> locks = [];
 
-        foreach (string driveLetter in EnumerateDriveLetters(diskIndex))
+        try
         {
-            VolumeLock? volumeLock = VolumeLock.TryCreate(driveLetter);
-            if (volumeLock is not null)
-                locks.Add(volumeLock);
+            foreach (string driveLetter in EnumerateDriveLetters(diskIndex))
+            {
+                VolumeLock? volumeLock = VolumeLock.TryCreate(driveLetter);
+                if (volumeLock is not null)
+                    locks.Add(volumeLock);
+            }
+        }
+        catch
+        {
+            foreach (VolumeLock l in locks) l.Dispose();
+            throw;
         }
 
         return locks;
@@ -190,8 +237,14 @@ internal static partial class DiskService
 
             if (handle.IsInvalid) return null;
 
-            DeviceIoControl(handle, FSCTL_LOCK_VOLUME,     IntPtr.Zero, 0, IntPtr.Zero, 0, out _, IntPtr.Zero);
-            DeviceIoControl(handle, FSCTL_DISMOUNT_VOLUME, IntPtr.Zero, 0, IntPtr.Zero, 0, out _, IntPtr.Zero);
+            // Writing raw sectors under a mounted volume corrupts it: stop if Windows refuses to lock or dismount it.
+            if (!DeviceIoControl(handle, FSCTL_LOCK_VOLUME,     IntPtr.Zero, 0, IntPtr.Zero, 0, out _, IntPtr.Zero) ||
+                !DeviceIoControl(handle, FSCTL_DISMOUNT_VOLUME, IntPtr.Zero, 0, IntPtr.Zero, 0, out _, IntPtr.Zero))
+            {
+                int error = Marshal.GetLastWin32Error();
+                handle.Dispose();
+                throw new IOException($"Volume {driveLetter} is in use and could not be locked. Close any program using it and try again. Win32 error {error}.");
+            }
 
             return new VolumeLock(handle);
         }

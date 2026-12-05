@@ -10,11 +10,21 @@ internal static partial class BuilderApp
     {
         Controls.RenderHeader();
 
-        List<DiskInfo> drives = DiskService.EnumerateDisks();
+        List<DiskInfo> drives;
+        try
+        {
+            drives = DiskService.EnumerateDisks();
+        }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or System.Text.Json.JsonException or System.Xml.XmlException)
+        {
+            Controls.WriteError($"Drives could not be listed: {Spectre.Console.Markup.Escape(ex.Message)}");
+            Controls.Pause();
+            return;
+        }
 
         if (drives.Count == 0)
         {
-            Controls.WriteError("No mounted, ready drives were found.");
+            Controls.WriteError("No removable USB drives were found.");
             Controls.Pause();
             return;
         }

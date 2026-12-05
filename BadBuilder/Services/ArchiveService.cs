@@ -1,12 +1,13 @@
+using Spectre.Console;
 using SharpCompress.Archives;
 
 namespace BadBuilder.Services;
 
 internal static class ArchiveService
 {
-    internal static async Task<string> ExtractAsync(string archivePath, string stagingRoot, CancellationToken cancellationToken)
+    // extractionRoot must be unique per artifact: extractions run in parallel and each one starts by emptying its folder.
+    internal static async Task<string> ExtractAsync(string archivePath, string extractionRoot, ProgressTask? progress, CancellationToken cancellationToken)
     {
-        string extractionRoot     = Path.Combine(stagingRoot, Path.GetFileName(archivePath));
         string extractionFullPath = Path.GetFullPath(extractionRoot);
 
         if (Directory.Exists(extractionFullPath))
@@ -16,7 +17,10 @@ internal static class ArchiveService
 
         using IArchive archive = ArchiveFactory.OpenArchive(archivePath);
 
-        foreach (var entry in archive.Entries.Where(entry => !entry.IsDirectory))
+        var entries = archive.Entries.Where(entry => !entry.IsDirectory).ToList();
+        progress?.MaxValue = Math.Max(1, entries.Sum(entry => Math.Max(0, entry.Size)));
+
+        foreach (var entry in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -35,8 +39,11 @@ internal static class ArchiveService
             await using Stream source          = entry.OpenEntryStream();
             await using FileStream destination = new(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
 
-            await source.CopyToAsync(destination, cancellationToken);
+            await FileServices.CopyAsync(source, destination, progress, cancellationToken);
         }
+
+        // Entry sizes can be approximate in some formats: make sure the bar ends full.
+        progress?.Value = progress.MaxValue;
 
         return extractionFullPath;
     }
