@@ -1,70 +1,83 @@
-﻿using DiscUtils.Raw;
-using DiscUtils.Fat;
-using DiscUtils.Streams;
-using System.Diagnostics;
-using DiscUtils.Partitions;
+﻿using System.Diagnostics;
+using System.ComponentModel;
 
 namespace BadBuilder.Services.Disks;
 
 internal static partial class DiskService
 {
-    internal static List<DiskInfo> EnumerateDisks() => InvokePlatformAction(EnumerateDisksWindows, null, null); // TODO: Implement for macOS and Linux
+    private const string VolumeLabel = "BADUPDATE";
+
+    internal static List<DiskInfo> EnumerateDisks()
+    {
+        if (OperatingSystem.IsWindows()) return EnumerateDisksWindows();
+        if (OperatingSystem.IsMacOS())   return EnumerateDisksMacOS();
+        if (OperatingSystem.IsLinux())   return EnumerateDisksLinux();
+
+        throw UnsupportedPlatform();
+    }
 
     internal static string FormatFAT32(DiskInfo disk)
     {
         ArgumentNullException.ThrowIfNull(disk);
 
-        using RawDiskStream stream = OpenRawDiskForWrite(disk);
-        using Disk virtualDisk     = new(stream, Ownership.None);
+        if (OperatingSystem.IsWindows()) return FormatFAT32Windows(disk);
+        if (OperatingSystem.IsMacOS())   return FormatFAT32MacOS(disk);
+        if (OperatingSystem.IsLinux())   return FormatFAT32Linux(disk);
 
-        BiosPartitionTable.Initialize(virtualDisk, WellKnownPartitionType.WindowsFat);
+        throw UnsupportedPlatform();
+    }
 
-        using FatFileSystem fs = FatFileSystem.FormatPartition(virtualDisk, 0, "BADUPDATE  ");
-        stream.Flush();
-
-        return InvokePlatformAction(ReassignWindows, null, null, disk); // TODO: Implement for macOS and Linux
+    // Flushes and detaches the drive so it can be unplugged safely. Windows leaves this to the user, as before.
+    internal static void Release(DiskInfo disk, string mountPoint)
+    {
+        if (OperatingSystem.IsMacOS()) ReleaseMacOS(disk, mountPoint);
+        if (OperatingSystem.IsLinux()) ReleaseLinux(mountPoint);
     }
 
 
-    private static string RunProcess(string fileName, string arguments)
+    private static string RunProcess(string fileName, params string[] arguments) => RunProcessWithInput(fileName, null, arguments);
+
+    private static string RunProcessWithInput(string fileName, string? input, params string[] arguments)
     {
         ProcessStartInfo psi = new(fileName, arguments)
         {
+            RedirectStandardInput  = input is not null,
             RedirectStandardOutput = true,
             RedirectStandardError  = true,
             UseShellExecute        = false,
         };
 
-        using Process process = Process.Start(psi) ?? throw new IOException($"Failed to start '{fileName}'.");
+        Process process;
+        try
+        {
+            process = Process.Start(psi) ?? throw new IOException($"Failed to start '{fileName}'.");
+        }
+        catch (Win32Exception ex)
+        {
+            throw new IOException($"'{fileName}' could not be started. Make sure it is installed. ({ex.Message})", ex);
+        }
 
-        string stdout = process.StandardOutput.ReadToEnd();
-        string stderr = process.StandardError.ReadToEnd();
-        process.WaitForExit();
+        using (process)
+        {
+            if (input is not null)
+            {
+                process.StandardInput.Write(input);
+                process.StandardInput.Close();
+            }
 
-        if (process.ExitCode != 0)
-            throw new IOException($"'{fileName} {arguments}' failed ({process.ExitCode}): {stderr}");
+            Task<string> stderr = process.StandardError.ReadToEndAsync();
+            string stdout       = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
 
-        return stdout;
+            if (process.ExitCode != 0)
+                throw new IOException($"'{fileName} {string.Join(' ', arguments)}' failed ({process.ExitCode}): {stderr.Result}");
+
+            return stdout;
+        }
     }
 
-
-    private static T InvokePlatformAction<T>(Func<T> windowsAction, Func<T> macosAction, Func<T> linuxAction)
-    {
-        if (OperatingSystem.IsWindows()) return windowsAction();
-        if (OperatingSystem.IsMacOS()) return macosAction();
-        if (OperatingSystem.IsLinux()) return linuxAction();
-
-        throw new PlatformNotSupportedException($"DiskService does not support this platform ({Environment.OSVersion.Platform}).");
-    }
-
-    private static T InvokePlatformAction<TIn, T>(Func<TIn, T> windowsAction, Func<TIn, T> macosAction, Func<TIn, T> linuxAction, TIn input)
-    {
-        if (OperatingSystem.IsWindows()) return windowsAction(input);
-        if (OperatingSystem.IsMacOS()) return macosAction(input);
-        if (OperatingSystem.IsLinux()) return linuxAction(input);
-
-        throw new PlatformNotSupportedException($"DiskService does not support this platform ({Environment.OSVersion.Platform}).");
-    }
+    private static PlatformNotSupportedException UnsupportedPlatform() =>
+        new($"DiskService does not support this platform ({Environment.OSVersion.Platform}).");
 
 
     private sealed class RawDiskStream(Stream inner, long length, Action? onDisposed = null) : Stream

@@ -252,7 +252,7 @@ internal static class DownloadService
             Release release = await GetGitHubReleaseAsync(source);
 
             ReleaseAsset asset = (source.AssetName is null
-                ? release.Assets.FirstOrDefault(asset => !IsChecksumAsset(asset.Name))
+                ? release.Assets.FirstOrDefault(asset => IsArchiveAsset(asset.Name)) ?? release.Assets.FirstOrDefault(asset => !IsChecksumAsset(asset.Name))
                 : release.Assets.FirstOrDefault(asset => string.Equals(asset.Name, source.AssetName, StringComparison.OrdinalIgnoreCase))) 
                     ?? throw new InvalidOperationException($"No downloadable asset found for {source.Owner}/{source.Repo}.");
 
@@ -336,6 +336,13 @@ internal static class DownloadService
         }
     }
 
+
+    // Prefer an archive when a release also ships loose files (readme, single binaries...).
+    private static bool IsArchiveAsset(string name) =>
+        !IsChecksumAsset(name) &&
+        (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+         name.EndsWith(".7z",  StringComparison.OrdinalIgnoreCase) ||
+         name.EndsWith(".rar", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsChecksumAsset(string name) =>
         name.Contains("sha256", StringComparison.OrdinalIgnoreCase) ||

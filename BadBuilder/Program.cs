@@ -6,7 +6,8 @@ internal static class Program
 {
     static async Task Main()
     {
-        if (!IsElevated())
+        // On macOS, diskutil can erase an external disk without root, so the app runs as the current user.
+        if (!OperatingSystem.IsMacOS() && !IsElevated())
         {
             Console.WriteLine("This application must be run with elevated privileges (as Administrator or root).");
             Console.Write("Press any key to exit...");

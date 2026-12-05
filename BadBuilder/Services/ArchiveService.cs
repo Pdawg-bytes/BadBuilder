@@ -4,9 +4,9 @@ namespace BadBuilder.Services;
 
 internal static class ArchiveService
 {
-    internal static async Task<string> ExtractAsync(string archivePath, string stagingRoot, CancellationToken cancellationToken)
+    // extractionRoot must be unique per artifact: extractions run in parallel and each one starts by emptying its folder.
+    internal static async Task<string> ExtractAsync(string archivePath, string extractionRoot, CancellationToken cancellationToken)
     {
-        string extractionRoot     = Path.Combine(stagingRoot, Path.GetFileName(archivePath));
         string extractionFullPath = Path.GetFullPath(extractionRoot);
 
         if (Directory.Exists(extractionFullPath))

@@ -91,9 +91,12 @@ internal static class InstallService
 
             if (component.Equals("<SUBFOLDER>", StringComparison.OrdinalIgnoreCase))
             {
-                current = Directory
-                    .GetDirectories(current)
-                    .FirstOrDefault() ?? throw new InvalidOperationException($"Could not resolve <SUBFOLDER> inside: {current}");
+                // The folder order on disk is not guaranteed: only an unambiguous single folder is accepted.
+                string[] subfolders = Directory.GetDirectories(current);
+
+                current = subfolders.Length == 1
+                    ? subfolders[0]
+                    : throw new InvalidOperationException($"Expected exactly one folder inside {current} to resolve <SUBFOLDER>, found {subfolders.Length}.");
             }
             else
                 current = Path.Combine(current, component);
