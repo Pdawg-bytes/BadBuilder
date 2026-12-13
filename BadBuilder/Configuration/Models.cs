@@ -31,7 +31,9 @@ internal sealed record ArtifactDefinition(
     Source? Source,
     IReadOnlyList<InstallOperation>? Operations = null,
     ArtifactPriority Priority = ArtifactPriority.Homebrew,
-    string? LocalArchivePath = null);
+    string? LocalArchivePath = null,
+    // Set when the download is one bare file rather than an archive. It is staged under this name.
+    string? SingleFileName = null);
 
 internal enum ArtifactPriority
 {

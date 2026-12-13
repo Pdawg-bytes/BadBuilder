@@ -117,7 +117,7 @@ internal static partial class BuilderApp
             Directory.CreateDirectory(stagingRoot);
 
             var staged = await Task.WhenAll(download.Artifacts.Select(async item =>
-                (item.Artifact, StagingPath: await ArchiveService.ExtractAsync(item.ArchivePath, stagingRoot, cancellationToken))));
+                (item.Artifact, StagingPath: await ArchiveService.ExtractAsync(item.ArchivePath, stagingRoot, item.Artifact.SingleFileName, cancellationToken))));
 
             Controls.WriteSuccess("Files extracted.");
             Controls.PadLine();

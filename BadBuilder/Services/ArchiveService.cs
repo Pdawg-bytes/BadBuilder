@@ -4,7 +4,7 @@ namespace BadBuilder.Services;
 
 internal static class ArchiveService
 {
-    internal static async Task<string> ExtractAsync(string archivePath, string stagingRoot, CancellationToken cancellationToken)
+    internal static async Task<string> ExtractAsync(string archivePath, string stagingRoot, string? singleFileName, CancellationToken cancellationToken)
     {
         string extractionRoot     = Path.Combine(stagingRoot, Path.GetFileName(archivePath));
         string extractionFullPath = Path.GetFullPath(extractionRoot);
@@ -13,6 +13,13 @@ internal static class ArchiveService
             Directory.Delete(extractionFullPath, recursive: true);
 
         Directory.CreateDirectory(extractionFullPath);
+
+        // A bare .xex has nothing to unpack. A user-supplied archive for the same entry is still extracted.
+        if (singleFileName is not null && archivePath.EndsWith(".xex", StringComparison.OrdinalIgnoreCase))
+        {
+            File.Copy(archivePath, Path.Combine(extractionFullPath, singleFileName));
+            return extractionFullPath;
+        }
 
         using IArchive archive = ArchiveFactory.OpenArchive(archivePath);
 
