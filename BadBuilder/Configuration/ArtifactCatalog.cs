@@ -108,6 +108,21 @@ internal static class ArtifactCatalog
             ),
             EntryPointRelativePath: "Simple 360 NAND Flasher/Default.xex"
         ),
+        new
+        (
+            new ArtifactDefinition
+            (
+                "homebrew-omni360",
+                "Omni360",
+                "Dashboard, game store and library in one app.",
+                "homebrew/omni360",
+                new GitHubReleaseSource("JustGillin", "omni360", AssetName: "Omni360.xex"),
+                [ new InstallOperation(InstallOperationKind.CopyDirectory, "Apps/Omni360", ".") ],
+                ArtifactPriority.Homebrew,
+                SingleFileName: "Omni360.xex"
+            ),
+            EntryPointRelativePath: "Omni360.xex"
+        ),
     ];
 
     private static readonly ArtifactDefinition BadUpdateGameData = new

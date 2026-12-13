@@ -21,7 +21,7 @@ BadBuilder is a tool for creating BadUpdate/ABadAvatar USB drives for the Xbox 3
 - Extracts all necessary files automatically.
 - Prepares the USB drive for the selected exploit by copying all required files.
 ### Homebrew Support
-- Aurora, XeXMenu, and Simple 360 NAND Flasher are included but toggleable.
+- Aurora, XeXMenu, Simple 360 NAND Flasher, and Omni360 are included but toggleable.
 - Custom homebrew archives may be added via the Homebrew menu.
 - Lets you choose a custom `.xex` entry point and make that application the default launch option.
 - Automatically searches for the entry point (`.xex`) file within the archive.
@@ -60,3 +60,4 @@ If you encounter any problems, please create a new issue with details about your
 - **Swizzy:** [Simple 360 NAND Flasher](https://github.com/Swizzy/XDK_Projects)
 - **Team XeDEV:** XeXMenu
 - **Phoenix:** [Aurora Dashboard](https://phoenix.xboxunity.net/)
+- **JustGillin:** [Omni360](https://github.com/JustGillin/omni360)
